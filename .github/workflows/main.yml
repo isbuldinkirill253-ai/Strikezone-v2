@@ -1,13 +1,18 @@
-name: Build Android APK
+name: Build Windows EXE
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main, master ]
-  workflow_dispatch:
+    paths:
+      - 'src/**'
+      - 'index.html'
+      - 'package.json'
+      - '.github/workflows/windows-exe.yml'
 
 jobs:
-  build-apk:
-    runs-on: ubuntu-latest
+  build-exe:
+    runs-on: windows-latest
 
     steps:
       - uses: actions/checkout@v4
@@ -16,45 +21,51 @@ jobs:
         with:
           node-version: 24
 
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Accept Android SDK Licenses & Install SDK 37
+      - name: Install dependencies & build web
+        shell: cmd
         run: |
-          SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
-          SDK_MGR=$(command -v sdkmanager || find "$SDK_DIR" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          if [ -n "$SDK_MGR" ]; then
-            yes | "$SDK_MGR" --licenses >/dev/null 2>&1 || true
-            "$SDK_MGR" "platforms;android-37" "platform-tools" || true
-          fi
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps electron electron-builder
+          npx vite build --base=./
 
-      - name: Install and Build Web
+      - name: Prepare Electron config
+        shell: node {0}
         run: |
-          npm install
-          npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
-          npm run build
+          const fs = require('fs');
+          fs.writeFileSync('electron-main.cjs', [
+            "const { app, BrowserWindow } = require('electron');",
+            "const path = require('path');",
+            "app.whenReady().then(() => {",
+            "  const win = new BrowserWindow({",
+            "    width: 1280,",
+            "    height: 720,",
+            "    autoHideMenuBar: true,",
+            "    title: 'Strike Ops: Defusal',",
+            "    webPreferences: { contextIsolation: true }",
+            "  });",
+            "  win.loadFile(path.join(__dirname, 'dist', 'index.html'));",
+            "});",
+            "app.on('window-all-closed', () => app.quit());"
+          ].join('\n'));
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          pkg.main = 'electron-main.cjs';
+          pkg.version = pkg.version === '0.0.0' ? '1.0.0' : pkg.version;
+          pkg.description = pkg.description || 'Strike Ops: Defusal';
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          fs.writeFileSync('electron-builder.json', JSON.stringify({
+            appId: 'com.strikeops.defusal',
+            productName: 'Strike Ops',
+            directories: { output: 'release' },
+            files: ['dist/**/*', 'electron-main.cjs'],
+            win: { target: 'portable' }
+          }, null, 2));
 
-      - name: Prepare Android Project
-        run: |
-          if [ ! -f capacitor.config.ts ] && [ ! -f capacitor.config.json ]; then
-            node -e 'require("fs").writeFileSync("capacitor.config.json", JSON.stringify({appId:"com.strikeops.defusal",appName:"Strike Ops",webDir:"dist",server:{androidScheme:"http",cleartext:true}}, null, 2))'
-          fi
-          rm -rf android
-          npx cap add android
-          npx cap sync android
-          node -e 'const fs=require("fs"),p="android/app/src/main/AndroidManifest.xml";let s=fs.readFileSync(p,"utf8");if(!s.includes("screenOrientation"))s=s.replace("<activity","<activity android:screenOrientation=\"sensorLandscape\"");if(!s.includes("usesCleartextTraffic"))s=s.replace("<application","<application android:usesCleartextTraffic=\"true\"");fs.writeFileSync(p,s);'
+      - name: Build Portable EXE
+        shell: cmd
+        run: npx electron-builder --config electron-builder.json --win portable --x64
 
-      - name: Build Debug APK
-        working-directory: android
-        run: |
-          chmod +x gradlew
-          ./gradlew assembleDebug
-
-      - name: Upload APK
+      - name: Upload EXE
         uses: actions/upload-artifact@v4
         with:
-          name: StrikeOps-Defusal-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: StrikeOps-Windows-EXE
+          path: release/*.exe
