@@ -43,20 +43,32 @@ jobs:
             "app.on('window-all-closed', () => app.quit());"
           ].join('\n'));
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          const electronPkg = JSON.parse(fs.readFileSync('node_modules/electron/package.json', 'utf8'));
+          pkg.name = 'strike-ops-defusal';
           pkg.main = 'electron-main.cjs';
-          pkg.version = pkg.version === '0.0.0' ? '1.0.0' : pkg.version;
+          pkg.version = '1.0.0';
+          pkg.author = 'Strike Ops';
           pkg.description = pkg.description || 'Strike Ops: Defusal';
+          pkg.devDependencies = pkg.devDependencies || {};
+          pkg.devDependencies.electron = electronPkg.version;
           fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
           fs.writeFileSync('electron-builder.json', JSON.stringify({
             appId: 'com.strikeops.defusal',
             productName: 'Strike Ops',
+            electronVersion: electronPkg.version,
             directories: { output: 'release' },
             files: ['dist/**/*', 'electron-main.cjs'],
-            win: { target: 'portable' }
+            npmRebuild: false,
+            win: {
+              target: 'portable',
+              signAndEditExecutable: false
+            }
           }, null, 2));
 
       - name: Build Portable EXE
         shell: cmd
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npx electron-builder --config electron-builder.json --win portable --x64
 
       - name: Upload EXE
