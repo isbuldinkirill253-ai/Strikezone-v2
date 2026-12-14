@@ -1,1 +1,66 @@
+name: Build Windows EXE
 
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install dependencies and build web
+        shell: cmd
+        run: |
+          npm install --legacy-peer-deps
+          npm install --no-save --legacy-peer-deps electron electron-builder
+          npx vite build --base=./
+
+      - name: Prepare Electron config
+        shell: node {0}
+        run: |
+          const fs = require('fs');
+          fs.writeFileSync('electron-main.cjs', [
+            "const { app, BrowserWindow } = require('electron');",
+            "const path = require('path');",
+            "app.whenReady().then(() => {",
+            "  const win = new BrowserWindow({",
+            "    width: 1280,",
+            "    height: 720,",
+            "    autoHideMenuBar: true,",
+            "    title: 'Strike Ops: Defusal',",
+            "    webPreferences: { contextIsolation: true }",
+            "  });",
+            "  win.loadFile(path.join(__dirname, 'dist', 'index.html'));",
+            "});",
+            "app.on('window-all-closed', () => app.quit());"
+          ].join('\n'));
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          pkg.main = 'electron-main.cjs';
+          pkg.version = pkg.version === '0.0.0' ? '1.0.0' : pkg.version;
+          pkg.description = pkg.description || 'Strike Ops: Defusal';
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2));
+          fs.writeFileSync('electron-builder.json', JSON.stringify({
+            appId: 'com.strikeops.defusal',
+            productName: 'Strike Ops',
+            directories: { output: 'release' },
+            files: ['dist/**/*', 'electron-main.cjs'],
+            win: { target: 'portable' }
+          }, null, 2));
+
+      - name: Build Portable EXE
+        shell: cmd
+        run: npx electron-builder --config electron-builder.json --win portable --x64
+
+      - name: Upload EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: StrikeOps-Windows-EXE
+          path: release/*.exe
